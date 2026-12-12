@@ -1,0 +1,8 @@
+__pycache__/
+*.pyc
+out/
+*.aab
+*.apk
+*.apks
+*.jks
+*.mp4
