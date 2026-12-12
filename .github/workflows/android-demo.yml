@@ -1,0 +1,62 @@
+name: android-demo
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "discover or demo"
+        default: discover
+jobs:
+  demo:
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    env:
+      OTC_CLIENT_EMAIL: ${{ secrets.OTC_CLIENT_EMAIL }}
+      OTC_PRO_EMAIL: ${{ secrets.OTC_PRO_EMAIL }}
+      OTC_CLIENT_PW: ${{ secrets.OTC_CLIENT_PW }}
+      OTC_PRO_PW: ${{ secrets.OTC_PRO_PW }}
+      OTC_AAB_URL: ${{ secrets.OTC_AAB_URL }}
+      OUT_DIR: ${{ github.workspace }}/out
+    steps:
+      - uses: actions/checkout@v4
+      - name: Mask secrets
+        run: |
+          for v in "$OTC_CLIENT_EMAIL" "$OTC_PRO_EMAIL" "$OTC_CLIENT_PW" "$OTC_PRO_PW" "$OTC_AAB_URL"; do echo "::add-mask::$v"; done
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          ls -la /dev/kvm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Universal APK from the vc31 AAB (fetched at run time, never committed)
+        run: |
+          mkdir -p out
+          curl -sSL -o app.aab "$OTC_AAB_URL"
+          ls -la app.aab
+          curl -sSL -o bundletool.jar https://github.com/google/bundletool/releases/download/1.17.2/bundletool-all-1.17.2.jar
+          keytool -genkeypair -keystore demo.jks -storepass android -keypass android -alias demo -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=otc demo"
+          java -jar bundletool.jar build-apks --bundle=app.aab --output=app.apks --mode=universal --ks=demo.jks --ks-pass=pass:android --ks-key-alias=demo --key-pass=pass:android
+          unzip -o app.apks universal.apk
+          ls -la universal.apk
+      - name: Emulator run
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          profile: pixel_6
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -camera-front none
+          script: bash scripts/run.sh ${{ inputs.mode }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: demo-output
+          path: out/
+          retention-days: 3
